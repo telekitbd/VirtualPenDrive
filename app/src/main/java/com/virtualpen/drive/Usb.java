@@ -7,7 +7,6 @@ import java.util.List;
 final class Usb {
     static final String STORAGE = "/data/media/0";
     static final String DIR = STORAGE + "/VirtualPen";
-    static final long CDROM_LIMIT = 2200L * 1000 * 1000;
 
     private static final String PREPARE =
         "G=/config/usb_gadget/g1\n"
@@ -61,19 +60,6 @@ final class Usb {
         return r.ok() ? r.out : "";
     }
 
-    static Root.Result create(String name, int gigabytes) {
-        long bytes = gigabytes * 1024L * 1024 * 1024;
-        String f = DIR + "/" + name + ".img";
-        return Root.run(
-            "mkdir -p " + DIR + "\n"
-          + "F=" + Root.quote(f) + "\n"
-          + "[ -e \"$F\" ] && { echo 'A drive with this name already exists'; exit 2; }\n"
-          + "truncate -s " + bytes + " \"$F\" || { echo 'Could not create file'; exit 3; }\n"
-          + "if newfs_msdos -F 32 -L PENDRIVE \"$F\" >/dev/null 2>&1; then echo FORMATTED; else echo BLANK; fi\n"
-          + "chown -R media_rw:media_rw " + DIR + "\n"
-          + "exit 0\n");
-    }
-
     /** Drives made by this app, including unfinished ones. Entries are "size|usedKiB|path". */
     static List<String> drives() {
         Root.Result r = Root.run("for f in " + DIR + "/*.img " + DIR + "/*.img.part; do [ -f \"$f\" ] && echo \"$(stat -c %s \"$f\")|$(du -k \"$f\" | cut -f1)|$f\"; done; true");
@@ -101,8 +87,12 @@ final class Usb {
         return Root.run("rm -f " + Root.quote(path) + "\n[ ! -e " + Root.quote(path) + " ] || { echo 'The file could not be removed'; exit 1; }\n");
     }
 
-    /** True if the file starts with a boot sector, so it can be shown as a disk. */
-    static boolean hasBootSector(String file) {
-        return Root.run("dd if=" + Root.quote(file) + " bs=1 skip=510 count=2 2>/dev/null | od -An -tx1").out.replace(" ", "").equals("55aa");
+    /** Real drives plugged in over OTG. Entries are "name|sectors|label". */
+    static List<String> penDrives() {
+        Root.Result r = Root.run("for d in /sys/block/sd*; do readlink -f $d | grep -q /usb || continue; s=$(cat $d/size); [ \"$s\" = 0 ] && continue; "
+                + "echo \"${d##*/}|$s|$(cat $d/device/vendor 2>/dev/null) $(cat $d/device/model 2>/dev/null)\"; done; true");
+        List<String> list = new ArrayList<String>();
+        for (String line : r.out.split("\n")) if (line.matches("sd[a-z]+\\|\\d+\\|.*")) list.add(line);
+        return list;
     }
 }

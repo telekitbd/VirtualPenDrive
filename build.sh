@@ -7,7 +7,7 @@ rm -rf out && mkdir -p out/gen out/classes
 sed 's/<manifest /<manifest package="com.virtualpen.drive" /' $M/AndroidManifest.xml > out/AndroidManifest.xml
 aapt2 compile --dir $M/res -o out/res.zip
 aapt2 link -I "$JAR" --manifest out/AndroidManifest.xml --java out/gen --min-sdk-version 30 --target-sdk-version 36 \
-  --version-code 8 --version-name 2.2 -o out/base.apk out/res.zip
+  --version-code 11 --version-name 4.0 -o out/base.apk out/res.zip
 javac --release 8 -cp "$JAR" -d out/classes $(find $M/java out/gen -name '*.java')
 dalvik-exchange --dex --min-sdk-version=26 --output=out/classes.dex out/classes
 cp out/base.apk out/unsigned.apk

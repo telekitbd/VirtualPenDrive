@@ -33,20 +33,13 @@ import java.util.List;
 public class MainActivity extends Activity {
     private static final int INK = 0xFF111827, MUTED = 0xFF6B7280, CARD = 0xFFFFFFFF, LINE = 0xFFE5E7EB,
             BLUE = 0xFF2563EB, SOFT = 0xFFEAF1FF, GREEN = 0xFF15803D, RED = 0xFFDC2626, REDSOFT = 0xFFFEECEC;
-    private static final String[] MODES = {"Auto (recommended)", "USB disk", "CD / DVD drive"};
-
     private SharedPreferences prefs;
-    private LinearLayout usbPage, netPage;
-    private Button usbTab, netTab, netButton;
-    private TextView usbStatus, selected, netStatus, netInfo, makeStatus;
-    private ProgressBar makeBar;
-    private boolean watching;
-    private CheckBox readOnly;
-    private LinearLayout winPage, statusBox;
-    private Button winTab;
-    private TextView winSelected;
-    private Spinner mode;
-    private boolean busy;
+    private LinearLayout bootPage, penPage, netPage, statusBox;
+    private Button bootTab, penTab, netTab, netButton;
+    private TextView usbStatus, bootIso, penIso, driveText, penDisk, bootStatus, penStatus, netStatus, netInfo;
+    private ProgressBar bootBar, penBar;
+    private String disk, diskLabel;
+    private boolean busy, watching;
 
     interface Job { Root.Result run(); }
     interface Done { void done(Root.Result r); }
@@ -78,17 +71,17 @@ public class MainActivity extends Activity {
         LinearLayout titles = column();
         titles.setPadding(dp(14), 0, 0, 0);
         titles.addView(text("Virtual Pen Drive", 22, INK, true));
-        titles.addView(text("USB and network drive from your phone", 13, MUTED, false));
+        titles.addView(text("Windows setup from your phone", 13, MUTED, false));
         header.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
         root.addView(header);
 
         LinearLayout tabs = new LinearLayout(this);
         tabs.setBackground(round(LINE));
         tabs.setPadding(dp(4), dp(4), dp(4), dp(4));
-        winTab = button("Windows USB", CARD, BLUE, new View.OnClickListener() { public void onClick(View v) { show(0); } });
-        usbTab = button("USB Drive", LINE, MUTED, new View.OnClickListener() { public void onClick(View v) { show(1); } });
+        bootTab = button("Phone Boot", CARD, BLUE, new View.OnClickListener() { public void onClick(View v) { show(0); } });
+        penTab = button("Pen Drive", LINE, MUTED, new View.OnClickListener() { public void onClick(View v) { show(1); } });
         netTab = button("Network", LINE, MUTED, new View.OnClickListener() { public void onClick(View v) { show(2); } });
-        for (Button b : new Button[]{winTab, usbTab, netTab}) {
+        for (Button b : new Button[]{bootTab, penTab, netTab}) {
             b.setTextSize(14);
             b.setPadding(0, 0, 0, 0);
             tabs.addView(b, new LinearLayout.LayoutParams(0, dp(42), 1));
@@ -104,12 +97,12 @@ public class MainActivity extends Activity {
         status.addView(usbStatus);
         root.addView(statusBox);
 
-        buildWindows();
-        buildUsb();
+        buildBoot();
+        buildPen();
         buildNet();
         updateSelected();
-        root.addView(winPage);
-        root.addView(usbPage);
+        root.addView(bootPage);
+        root.addView(penPage);
         root.addView(netPage);
         setContentView(scroll);
         show(0);
@@ -126,63 +119,111 @@ public class MainActivity extends Activity {
         watchMake();
     }
 
-    private void buildUsb() {
-        usbPage = column();
-
-        LinearLayout c = card(usbPage, "Drive");
-        selected = text("", 14, MUTED, false);
-        c.addView(selected);
-        add(c, button("Select ISO or image", BLUE, Color.WHITE, new View.OnClickListener() { public void onClick(View v) { browse(); } }));
-        add(c, row(button("My drives", SOFT, BLUE, new View.OnClickListener() { public void onClick(View v) { myDrives(); } }),
-                button("New empty drive", SOFT, BLUE, new View.OnClickListener() { public void onClick(View v) { createDrive(); } }), 1));
-
-        c = card(usbPage, "Connect to PC");
-        c.addView(row(button("Connect", BLUE, Color.WHITE, new View.OnClickListener() { public void onClick(View v) { connect(); } }),
-                button("Eject", REDSOFT, RED, new View.OnClickListener() { public void onClick(View v) { eject(); } }), 2));
-        final TextView toggle = text("Advanced options ▾", 13, BLUE, false);
-        toggle.setPadding(0, dp(16), 0, dp(4));
-        c.addView(toggle);
-        final LinearLayout advanced = column();
-        advanced.setVisibility(View.GONE);
-        toggle.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                boolean open = advanced.getVisibility() != View.VISIBLE;
-                advanced.setVisibility(open ? View.VISIBLE : View.GONE);
-                toggle.setText(open ? "Advanced options ▴" : "Advanced options ▾");
-            }
-        });
-        mode = new Spinner(this);
-        mode.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, MODES));
-        advanced.addView(mode);
-        readOnly = new CheckBox(this);
-        readOnly.setText("Read only (PC cannot change files)");
-        readOnly.setTextColor(INK);
-        advanced.addView(readOnly);
-        c.addView(advanced);
-    }
-
-    private void buildWindows() {
-        winPage = column();
-        LinearLayout c = card(winPage, "1. Windows ISO");
-        winSelected = text("", 14, MUTED, false);
-        c.addView(winSelected);
+    private TextView isoCard(LinearLayout page) {
+        LinearLayout c = card(page, "1. Windows ISO");
+        TextView name = text("", 14, MUTED, false);
+        c.addView(name);
         add(c, button("Select Windows ISO", BLUE, Color.WHITE, new View.OnClickListener() { public void onClick(View v) { browse(); } }));
         add(c, button("Check ISO (SHA-256)", SOFT, BLUE, new View.OnClickListener() { public void onClick(View v) { checkIso(); } }));
+        return name;
+    }
 
-        c = card(winPage, "2. Make bootable drive");
-        c.addView(text("Builds a UEFI-bootable Windows drive on your phone. No computer needed.", 14, MUTED, false));
+    private ProgressBar bar(LinearLayout c) {
+        ProgressBar b = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        b.setIndeterminate(true);
+        b.setVisibility(View.GONE);
+        add(c, b);
+        return b;
+    }
+
+    private void buildBoot() {
+        bootPage = column();
+        bootIso = isoCard(bootPage);
+
+        LinearLayout c = card(bootPage, "2. Make bootable drive");
+        c.addView(text("Builds a UEFI-bootable Windows drive inside your phone.", 14, MUTED, false));
         add(c, button("Make bootable drive", BLUE, Color.WHITE, new View.OnClickListener() { public void onClick(View v) { makeBootable(); } }));
-        makeBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        makeBar.setIndeterminate(true);
-        makeBar.setVisibility(View.GONE);
-        add(c, makeBar);
-        makeStatus = text("", 14, INK, false);
-        c.addView(makeStatus);
+        bootBar = bar(c);
+        bootStatus = text("", 14, INK, false);
+        c.addView(bootStatus);
 
-        c = card(winPage, "3. Connect and boot");
-        c.addView(text("Connect, plug in the cable, restart the computer and pick the USB drive in the boot menu.", 14, MUTED, false));
+        c = card(bootPage, "3. Connect and boot");
+        driveText = text("", 14, INK, false);
+        c.addView(driveText);
         add(c, row(button("Connect", BLUE, Color.WHITE, new View.OnClickListener() { public void onClick(View v) { connect(); } }),
                 button("Eject", REDSOFT, RED, new View.OnClickListener() { public void onClick(View v) { eject(); } }), 2));
+        add(c, button("My drives (view / delete)", SOFT, BLUE, new View.OnClickListener() { public void onClick(View v) { myDrives(); } }));
+    }
+
+    private void buildPen() {
+        penPage = column();
+        penIso = isoCard(penPage);
+
+        LinearLayout c = card(penPage, "2. Pen drive");
+        c.addView(text("Plug a pen drive or card reader (8 GB or larger) into the phone with an OTG adapter.", 14, MUTED, false));
+        penDisk = text("No pen drive selected", 15, INK, true);
+        add(c, penDisk);
+        add(c, button("Select pen drive", SOFT, BLUE, new View.OnClickListener() { public void onClick(View v) { choosePen(); } }));
+
+        c = card(penPage, "3. Make it bootable");
+        c.addView(text("Erases the pen drive and writes a UEFI-bootable Windows setup.", 14, MUTED, false));
+        add(c, button("Make pen drive bootable", BLUE, Color.WHITE, new View.OnClickListener() { public void onClick(View v) { makePen(); } }));
+        penBar = bar(c);
+        penStatus = text("", 14, INK, false);
+        c.addView(penStatus);
+    }
+
+    private void choosePen() {
+        if (MakeService.running) { toast("Already working…"); return; }
+        final Object[] found = new Object[1];
+        work(new Job() {
+            public Root.Result run() { found[0] = Usb.penDrives(); return new Root.Result(0, ""); }
+        }, new Done() {
+            public void done(Root.Result r) {
+                @SuppressWarnings("unchecked") final List<String> list = (List<String>) found[0];
+                if (list.isEmpty()) {
+                    alert("No pen drive found", "Plug it in with an OTG adapter, turn on OTG in phone settings if there is such a switch, then try again.");
+                    return;
+                }
+                final String[] names = new String[list.size()];
+                for (int i = 0; i < names.length; i++) {
+                    String[] p = list.get(i).split("\\|", 3);
+                    names[i] = p[2].trim().replaceAll("\\s+", " ") + "  (" + size(Long.parseLong(p[1]) * 512) + ")";
+                }
+                new AlertDialog.Builder(MainActivity.this).setTitle("Select pen drive").setItems(names, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int i) {
+                        disk = list.get(i).split("\\|", 2)[0];
+                        diskLabel = names[i];
+                        penDisk.setText(diskLabel);
+                    }
+                }).show();
+            }
+        });
+    }
+
+    private void makePen() {
+        final String iso = prefs.getString("file", "");
+        if (MakeService.running) { toast("Already working…"); return; }
+        if (!iso.toLowerCase().endsWith(".iso")) { alert("Choose an ISO", "Select a Windows ISO first."); return; }
+        if (disk == null) { alert("Choose a pen drive", "Tap “Select pen drive” first."); return; }
+        new AlertDialog.Builder(this).setTitle("Erase this pen drive?")
+                .setMessage(diskLabel + "\n\nALL data on it will be permanently deleted. Do not unplug it until you see Done.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Erase and make bootable", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) { startMake(iso, "", disk); }
+                }).show();
+    }
+
+    private void startMake(String iso, String img, String target) {
+        startForegroundService(new Intent(this, MakeService.class).putExtra("iso", iso).putExtra("img", img).putExtra("disk", target));
+        MakeService.result = null;
+        progress("Starting…", true);
+        bootStatus.postDelayed(new Runnable() { public void run() { watchMake(); } }, 1000);
+    }
+
+    private void progress(String s, boolean busy) {
+        for (TextView t : new TextView[]{bootStatus, penStatus}) t.setText(s);
+        for (ProgressBar b : new ProgressBar[]{bootBar, penBar}) b.setVisibility(busy ? View.VISIBLE : View.GONE);
     }
 
     private LinearLayout row(Button first, Button second, int firstWeight) {
@@ -194,131 +235,20 @@ public class MainActivity extends Activity {
         return row;
     }
 
-    private void eject() {
-        work(new Job() { public Root.Result run() { return Usb.eject(); } }, new Done() {
-            public void done(Root.Result r) {
-                if (!r.ok()) alert("Eject failed", r.out);
-                refreshUsb();
-            }
-        });
-    }
-
-    private void browse() {
-        try {
-            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 2);
-        } catch (Exception e) {
-            alert("No file picker", "Enable the system Files app and try again.");
-        }
-    }
-
-    private void checkIso() {
-        final String iso = prefs.getString("file", "");
-        if (!iso.toLowerCase().endsWith(".iso")) { alert("Choose an ISO", "Pick an ISO file first."); return; }
-        if (MakeService.running) { toast("Wait until the bootable drive is finished."); return; }
-        makeBar.setVisibility(View.VISIBLE);
-        makeStatus.setText("Checking ISO, this takes a few minutes…");
-        work(new Job() {
-            public Root.Result run() {
-                return Root.run("set -o pipefail\nstat -c %s " + Root.quote(iso) + " && sha256sum " + Root.quote(iso) + " | cut -c1-64");
-            }
-        }, new Done() {
-            public void done(Root.Result r) {
-                makeBar.setVisibility(View.GONE);
-                makeStatus.setText("");
-                String[] out = r.out.split("\n");
-                if (!r.ok() || out.length < 2) { alert("Check failed", r.out); return; }
-                alert("ISO check", "Size: " + out[0] + " bytes\n\nSHA-256:\n" + out[1].toUpperCase()
-                        + "\n\nCompare with “Verify your download” on Microsoft’s download page. If even one character differs, download the ISO again.");
-            }
-        });
-    }
-
-    private void makeBootable() {
-        final String iso = prefs.getString("file", "");
-        if (MakeService.running) { toast("Already working…"); return; }
-        if (!iso.toLowerCase().endsWith(".iso")) { alert("Choose an ISO", "First tap “Select ISO or image” and pick a Windows ISO."); return; }
-        String base = iso.substring(iso.lastIndexOf('/') + 1, iso.length() - 4).replaceAll("[^A-Za-z0-9 _.-]", "_");
-        final String img = Usb.DIR + "/" + base + "-bootable.img";
-        new AlertDialog.Builder(this).setTitle("Make bootable drive?")
-                .setMessage("This takes several minutes. Keep about twice the ISO size free and leave the phone charged.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Start", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
-                        startForegroundService(new Intent(MainActivity.this, MakeService.class).putExtra("iso", iso).putExtra("img", img));
-                        MakeService.result = null;
-                        makeStatus.setText("Starting…");
-                        makeBar.setVisibility(View.VISIBLE);
-                        makeStatus.postDelayed(new Runnable() { public void run() { watchMake(); } }, 1000);
-                    }
-                }).show();
-    }
-
-    private void watchMake() {
-        if (watching || isDestroyed()) return;
-        if (MakeService.running) {
-            makeBar.setVisibility(View.VISIBLE);
-            makeStatus.setText(MakeService.status + "…");
-            watching = true;
-            makeStatus.postDelayed(new Runnable() { public void run() { watching = false; watchMake(); } }, 1000);
-            return;
-        }
-        Root.Result r = MakeService.result;
-        if (r == null) return;
-        MakeService.result = null;
-        makeBar.setVisibility(View.GONE);
-        if (r.ok()) {
-            prefs.edit().putString("file", MakeService.output).apply();
-            mode.setSelection(1);
-            readOnly.setChecked(false);
-            updateSelected();
-            makeStatus.setText("Done");
-            alert("Bootable drive ready", "It is already selected. Press Connect, plug the cable into the laptop, restart it and pick the USB drive in the boot menu.");
-        } else {
-            makeStatus.setText("Failed");
-            String o = r.out.replaceAll("(?m)^@@.*\\n?", "").trim();
-            alert("Could not make the drive", o.length() == 0 ? "Stopped unexpectedly" : o);
-        }
-    }
-
-    private void buildNet() {
-        netPage = column();
-        LinearLayout c = card(netPage, "Wi-Fi or USB tethering");
-        netStatus = text("", 15, MUTED, false);
-        c.addView(netStatus);
-        netInfo = text("", 15, INK, false);
-        netInfo.setTextIsSelectable(true);
-        add(c, netInfo);
-        netButton = button("Start", BLUE, Color.WHITE, new View.OnClickListener() { public void onClick(View v) { toggleNet(); } });
-        add(c, netButton);
-
-        c = card(netPage, "How to connect from Windows");
-        c.addView(text("1. Put the PC on the same Wi-Fi, or turn on USB tethering.\n"
-                + "2. Right-click This PC → Map network drive.\n"
-                + "3. Enter the address shown above.\n"
-                + "4. Tick “Connect using different credentials” and enter the user and password.\n\n"
-                + "Windows stops downloads above 50 MB by default. To raise it, set FileSizeLimitInBytes to 4294967295 under "
-                + "HKLM\\SYSTEM\\CurrentControlSet\\Services\\WebClient\\Parameters, then restart the PC.\n\n"
-                + "Traffic is not encrypted. Use only on networks you trust.", 14, MUTED, false));
-    }
-
-    private void show(int page) {
-        winPage.setVisibility(page == 0 ? View.VISIBLE : View.GONE);
-        usbPage.setVisibility(page == 1 ? View.VISIBLE : View.GONE);
-        netPage.setVisibility(page == 2 ? View.VISIBLE : View.GONE);
-        statusBox.setVisibility(page == 2 ? View.GONE : View.VISIBLE);
-        Button[] tabs = {winTab, usbTab, netTab};
-        for (int i = 0; i < tabs.length; i++) {
-            tabs[i].setBackground(round(i == page ? CARD : LINE));
-            tabs[i].setTextColor(i == page ? BLUE : MUTED);
-        }
+    /** The selected Windows ISO, or empty. */
+    private String iso() {
+        String f = prefs.getString("file", "");
+        return f.toLowerCase().endsWith(".iso") ? f : "";
     }
 
     private void updateSelected() {
-        String f = prefs.getString("file", "");
-        for (TextView t : new TextView[]{selected, winSelected}) {
+        String f = iso();
+        for (TextView t : new TextView[]{bootIso, penIso}) {
             t.setText(f.length() == 0 ? "Nothing selected" : pretty(f));
             t.setTextColor(f.length() == 0 ? MUTED : INK);
         }
+        String d = prefs.getString("drive", "");
+        driveText.setText(d.length() == 0 ? "No drive made yet" : "Drive: " + d.substring(d.lastIndexOf('/') + 1));
     }
 
     private static String pretty(String path) {
@@ -350,6 +280,36 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void eject() {
+        work(new Job() { public Root.Result run() { return Usb.eject(); } }, new Done() {
+            public void done(Root.Result r) {
+                if (!r.ok()) alert("Eject failed", r.out);
+                refreshUsb();
+            }
+        });
+    }
+
+    private void connect() {
+        if (MakeService.running) { toast("Wait until the bootable drive is finished."); return; }
+        final String file = prefs.getString("drive", "");
+        if (file.length() == 0) { alert("No drive yet", "Make a bootable drive first, or pick one in “My drives”."); return; }
+        work(new Job() { public Root.Result run() { return Usb.connect(file, false, false); } }, new Done() {
+            public void done(Root.Result r) {
+                if (!r.ok()) alert("Connect failed", r.out);
+                else toast("Connected. Plug the USB cable into the computer.");
+                refreshUsb();
+            }
+        });
+    }
+
+    private void browse() {
+        try {
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 2);
+        } catch (Exception e) {
+            alert("No file picker", "Enable the system Files app and try again.");
+        }
+    }
+
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         if (request != 2 || result != RESULT_OK || data == null || data.getData() == null) return;
@@ -362,12 +322,73 @@ public class MainActivity extends Activity {
                 .replaceFirst("^/storage/(?=[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}/)", "/mnt/media_rw/");
         if (path == null || !path.startsWith("/")) {
             alert("Cannot use this file", "Pick a file saved on the phone, not one from a cloud app.");
-        } else if (!path.toLowerCase().endsWith(".iso") && !path.toLowerCase().endsWith(".img")) {
-            alert("Wrong file type", "Pick an .iso or .img file.");
+        } else if (!path.toLowerCase().endsWith(".iso")) {
+            alert("Wrong file type", "Pick a Windows .iso file.");
         } else {
             prefs.edit().putString("file", path).apply();
-            readOnly.setChecked(path.toLowerCase().endsWith(".iso"));
             updateSelected();
+        }
+    }
+
+    private void checkIso() {
+        final String iso = iso();
+        if (!iso.toLowerCase().endsWith(".iso")) { alert("Choose an ISO", "Pick an ISO file first."); return; }
+        if (MakeService.running) { toast("Wait until the bootable drive is finished."); return; }
+        progress("Checking ISO, this takes a few minutes…", true);
+        work(new Job() {
+            public Root.Result run() {
+                return Root.run("set -o pipefail\nstat -c %s " + Root.quote(iso) + " && sha256sum " + Root.quote(iso) + " | cut -c1-64");
+            }
+        }, new Done() {
+            public void done(Root.Result r) {
+                progress("", false);
+                String[] out = r.out.split("\n");
+                if (!r.ok() || out.length < 2) { alert("Check failed", r.out); return; }
+                alert("ISO check", "Size: " + out[0] + " bytes\n\nSHA-256:\n" + out[1].toUpperCase()
+                        + "\n\nCompare with “Verify your download” on Microsoft’s download page. If even one character differs, download the ISO again.");
+            }
+        });
+    }
+
+    private void makeBootable() {
+        final String iso = iso();
+        if (MakeService.running) { toast("Already working…"); return; }
+        if (!iso.toLowerCase().endsWith(".iso")) { alert("Choose an ISO", "First tap “Select Windows ISO” and pick a Windows ISO."); return; }
+        String base = iso.substring(iso.lastIndexOf('/') + 1, iso.length() - 4).replaceAll("[^A-Za-z0-9 _.-]", "_");
+        final String img = Usb.DIR + "/" + base + "-bootable.img";
+        new AlertDialog.Builder(this).setTitle("Make bootable drive?")
+                .setMessage("This takes several minutes. Keep about twice the ISO size free and leave the phone charged.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Start", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        startMake(iso, img, null);
+                    }
+                }).show();
+    }
+
+    private void watchMake() {
+        if (watching || isDestroyed()) return;
+        if (MakeService.running) {
+            progress(MakeService.status + "…", true);
+            watching = true;
+            bootStatus.postDelayed(new Runnable() { public void run() { watching = false; watchMake(); } }, 1000);
+            return;
+        }
+        Root.Result r = MakeService.result;
+        if (r == null) return;
+        MakeService.result = null;
+        progress(r.ok() ? "Done" : "Failed", false);
+        if (r.ok() && MakeService.disk != null) {
+            disk = null;
+            penDisk.setText("No pen drive selected");
+            alert("Pen drive ready", "Unplug it, connect it to the laptop, restart and pick it in the boot menu.");
+        } else if (r.ok()) {
+            prefs.edit().putString("drive", MakeService.output).apply();
+            updateSelected();
+            alert("Bootable drive ready", "It is already selected. Press Connect, plug the cable into the laptop, restart it and pick the USB drive in the boot menu.");
+        } else {
+            String o = r.out.replaceAll("(?m)^@@.*\\n?", "").trim();
+            alert(MakeService.disk != null ? "Could not make the pen drive" : "Could not make the drive", o.length() == 0 ? "Stopped unexpectedly" : o);
         }
     }
 
@@ -407,7 +428,7 @@ public class MainActivity extends Activity {
                         work(new Job() { public Root.Result run() { return Usb.delete(path); } }, new Done() {
                             public void done(Root.Result r) {
                                 if (!r.ok()) { alert("Not deleted", r.out); return; }
-                                if (path.equals(prefs.getString("file", ""))) prefs.edit().remove("file").apply();
+                                if (path.equals(prefs.getString("drive", ""))) prefs.edit().remove("drive").apply();
                                 updateSelected();
                                 toast("Deleted");
                                 refreshUsbLater();
@@ -418,8 +439,7 @@ public class MainActivity extends Activity {
                 });
         if (path.endsWith(".img")) b.setPositiveButton("Use this drive", new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface d, int w) {
-                prefs.edit().putString("file", path).apply();
-                readOnly.setChecked(false);
+                prefs.edit().putString("drive", path).apply();
                 updateSelected();
             }
         });
@@ -430,81 +450,36 @@ public class MainActivity extends Activity {
         return b >= 1L << 30 ? String.format("%.1f GB", b / 1073741824.0) : (b >> 20) + " MB";
     }
 
-    private void createDrive() {
-        LinearLayout box = column();
-        box.setPadding(dp(20), dp(8), dp(20), 0);
-        final EditText name = new EditText(this);
-        name.setText("pendrive");
-        name.setSingleLine();
-        box.addView(name);
-        final Spinner sizes = new Spinner(this);
-        final int[] gb = {1, 4, 8, 16, 32};
-        sizes.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item,
-                new String[]{"1 GB", "4 GB", "8 GB", "16 GB", "32 GB"}));
-        sizes.setSelection(2);
-        box.addView(sizes);
-        box.addView(text("Space is used as you add files. Keep enough free storage.", 12, MUTED, false));
-        new AlertDialog.Builder(this).setTitle("New drive").setView(box).setNegativeButton("Cancel", null)
-                .setPositiveButton("Create", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
-                        final String n = name.getText().toString().trim().replaceAll("[^A-Za-z0-9 _.-]", "_");
-                        if (n.length() == 0) return;
-                        final int g = gb[sizes.getSelectedItemPosition()];
-                        work(new Job() { public Root.Result run() { return Usb.create(n, g); } }, new Done() {
-                            public void done(Root.Result r) {
-                                if (!r.ok()) { alert("Could not create drive", r.out); return; }
-                                prefs.edit().putString("file", Usb.DIR + "/" + n + ".img").apply();
-                                readOnly.setChecked(false);
-                                updateSelected();
-                                alert("Drive created", r.out.contains("BLANK") ? "Windows will ask you to format it the first time." : "Formatted as FAT32 and ready to connect.");
-                            }
-                        });
-                    }
-                }).show();
+    private void buildNet() {
+        netPage = column();
+        LinearLayout c = card(netPage, "Wi-Fi or USB tethering");
+        netStatus = text("", 15, MUTED, false);
+        c.addView(netStatus);
+        netInfo = text("", 15, INK, false);
+        netInfo.setTextIsSelectable(true);
+        add(c, netInfo);
+        netButton = button("Start", BLUE, Color.WHITE, new View.OnClickListener() { public void onClick(View v) { toggleNet(); } });
+        add(c, netButton);
+
+        c = card(netPage, "How to connect from Windows");
+        c.addView(text("1. Put the PC on the same Wi-Fi, or turn on USB tethering.\n"
+                + "2. Right-click This PC → Map network drive.\n"
+                + "3. Enter the address shown above.\n"
+                + "4. Tick “Connect using different credentials” and enter the user and password.\n\n"
+                + "Windows stops downloads above 50 MB by default. To raise it, set FileSizeLimitInBytes to 4294967295 under "
+                + "HKLM\\SYSTEM\\CurrentControlSet\\Services\\WebClient\\Parameters, then restart the PC.\n\n"
+                + "Traffic is not encrypted. Use only on networks you trust.", 14, MUTED, false));
     }
 
-    private void connect() {
-        final String file = prefs.getString("file", "");
-        if (file.length() == 0) { alert("No drive selected", "Choose or create a drive first."); return; }
-        final int choice = mode.getSelectedItemPosition();
-        final boolean ro = readOnly.isChecked();
-        final boolean iso = file.toLowerCase().endsWith(".iso");
-        final long[] info = new long[2];
-        work(new Job() {
-            public Root.Result run() {
-                Root.Result r = Root.run("stat -c %s " + Root.quote(file));
-                if (!r.ok()) return new Root.Result(1, "Image file not found");
-                info[0] = Long.parseLong(r.out.trim());
-                info[1] = iso && choice == 0 && Usb.hasBootSector(file) ? 1 : 0;
-                return r;
-            }
-        }, new Done() {
-            public void done(Root.Result r) {
-                if (!r.ok()) { alert("Connect failed", r.out); return; }
-                final boolean cdrom = choice == 2 || (choice == 0 && iso && info[1] == 0);
-                if (cdrom && info[0] > Usb.CDROM_LIMIT) {
-                    new AlertDialog.Builder(MainActivity.this).setTitle("Large ISO")
-                            .setMessage("A Windows ISO cannot boot by connecting it directly. Make a bootable drive from it first.")
-                            .setNegativeButton("Cancel", null)
-                            .setNeutralButton("Try anyway", new DialogInterface.OnClickListener() {
-                                public void onClick(DialogInterface d, int w) { share(file, ro, true); }
-                            })
-                            .setPositiveButton("Make bootable", new DialogInterface.OnClickListener() {
-                                public void onClick(DialogInterface d, int w) { makeBootable(); }
-                            }).show();
-                } else share(file, ro || iso, cdrom);
-            }
-        });
-    }
-
-    private void share(final String file, final boolean ro, final boolean cdrom) {
-        work(new Job() { public Root.Result run() { return Usb.connect(file, ro, cdrom); } }, new Done() {
-            public void done(Root.Result r) {
-                if (!r.ok()) alert("Connect failed", r.out);
-                else toast("Connected. Plug the USB cable into the PC.");
-                refreshUsb();
-            }
-        });
+    private void show(int page) {
+        LinearLayout[] pages = {bootPage, penPage, netPage};
+        Button[] tabs = {bootTab, penTab, netTab};
+        for (int i = 0; i < pages.length; i++) {
+            pages[i].setVisibility(i == page ? View.VISIBLE : View.GONE);
+            tabs[i].setBackground(round(i == page ? CARD : LINE));
+            tabs[i].setTextColor(i == page ? BLUE : MUTED);
+        }
+        statusBox.setVisibility(page == 0 ? View.VISIBLE : View.GONE);
     }
 
     private void toggleNet() {

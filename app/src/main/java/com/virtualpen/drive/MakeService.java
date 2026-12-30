@@ -14,6 +14,8 @@ public class MakeService extends Service {
     static volatile String status = "";
     static volatile Root.Result result;
     static volatile String output = "";
+    /** Kernel name of the pen drive being written, or null when building an image. */
+    static volatile String disk;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -27,6 +29,8 @@ public class MakeService extends Service {
         status = "Starting";
         final String iso = intent.getStringExtra("iso");
         output = intent.getStringExtra("img");
+        disk = intent.getStringExtra("disk");
+        final String target = disk;
         final PowerManager.WakeLock wake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "vpd:make");
         wake.acquire();
         new Thread(new Runnable() {
@@ -35,9 +39,15 @@ public class MakeService extends Service {
                 try {
                     Root.Result s = Root.run("stat -c %s " + Root.quote(iso));
                     if (!s.ok()) throw new Exception("ISO file not found");
-                    long bytes = Maker.gigabytesFor(Long.parseLong(s.out)) * 1024L * 1024 * 1024;
+                    long bytes;
+                    if (target == null) bytes = Maker.gigabytesFor(Long.parseLong(s.out)) * 1024L * 1024 * 1024;
+                    else {
+                        Root.Result size = Root.run("cat /sys/block/" + target + "/size");
+                        if (!size.ok()) throw new Exception("Pen drive not found. Plug it in again.");
+                        bytes = Long.parseLong(size.out.trim()) * 512;
+                    }
                     String mbr = Maker.writeMbr(getFilesDir(), bytes).getPath();
-                    r = Root.run(Maker.script(iso, output, bytes, mbr, getApplicationInfo().nativeLibraryDir), new Root.Lines() {
+                    r = Root.run(Maker.script(iso, output, bytes, mbr, getApplicationInfo().nativeLibraryDir, target), new Root.Lines() {
                         public void line(String l) { if (l.startsWith(Maker.MARK)) status = l.substring(2); }
                     });
                 } catch (Exception e) {
