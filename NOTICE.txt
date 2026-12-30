@@ -1,0 +1,4 @@
+Bundled programs (unmodified sources, run as separate processes):
+- 7-Zip 24.09 (lib7zz.so), LGPL and others: https://github.com/ip7z/7zip
+- wimlib 1.14.4 (libwimlib.so = wimlib-imagex), GPL-3.0-or-later: https://wimlib.net
+If you distribute this app, you must follow these licences, including offering the source.

@@ -13,7 +13,13 @@ final class Root {
         boolean ok() { return code == 0; }
     }
 
+    interface Lines { void line(String line); }
+
     static Result run(String script) {
+        return run(script, null);
+    }
+
+    static Result run(String script, Lines listener) {
         try {
             Process p = new ProcessBuilder("su").redirectErrorStream(true).start();
             OutputStream in = p.getOutputStream();
@@ -22,7 +28,10 @@ final class Root {
             BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), "UTF-8"));
             StringBuilder sb = new StringBuilder();
             String line;
-            while ((line = r.readLine()) != null) sb.append(line).append('\n');
+            while ((line = r.readLine()) != null) {
+                if (listener != null) listener.line(line);
+                sb.append(line).append('\n');
+            }
             return new Result(p.waitFor(), sb.toString().trim());
         } catch (Exception e) {
             return new Result(-1, "Root access not available: " + e.getMessage());

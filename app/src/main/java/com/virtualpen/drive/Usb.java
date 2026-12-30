@@ -24,6 +24,7 @@ final class Usb {
 
     private static final String REMOVE =
         "rm -f $C/vpd_ms\n"
+      + "[ -e $F/lun.0/forced_eject ] && echo 1 > $F/lun.0/forced_eject 2>/dev/null\n"
       + "[ -d $F ] && echo '' > $F/lun.0/file 2>/dev/null\n";
 
     static Root.Result connect(String file, boolean readOnly, boolean cdrom) {
@@ -51,9 +52,12 @@ final class Usb {
         return Root.run(PREPARE + "unbind\n" + REMOVE + "rmdir $F 2>/dev/null\nbind || { echo 'Replug the USB cable'; exit 5; }\necho OK\n");
     }
 
+    static volatile boolean pcConnected;
+
     /** Path of the image currently shared, or empty. */
     static String current() {
         Root.Result r = Root.run("for d in /config/usb_gadget/*/; do [ -L \"$(ls -d ${d}configs/*/ | head -n1)vpd_ms\" ] && cat ${d}functions/mass_storage.vpd/lun.0/file; done; true");
+        pcConnected = Root.run("cat /sys/class/udc/*/state").out.contains("configured");
         return r.ok() ? r.out : "";
     }
 
@@ -70,12 +74,31 @@ final class Usb {
           + "exit 0\n");
     }
 
-    /** Entries are "size|path". */
-    static List<String> images() {
-        Root.Result r = Root.run("find " + STORAGE + " -maxdepth 4 -type f \\( -iname '*.iso' -o -iname '*.img' \\) ! -path '*/Android/*' -exec stat -c '%s|%n' {} \\; 2>/dev/null; true");
+    /** Drives made by this app, including unfinished ones. Entries are "size|usedKiB|path". */
+    static List<String> drives() {
+        Root.Result r = Root.run("for f in " + DIR + "/*.img " + DIR + "/*.img.part; do [ -f \"$f\" ] && echo \"$(stat -c %s \"$f\")|$(du -k \"$f\" | cut -f1)|$f\"; done; true");
         List<String> list = new ArrayList<String>();
-        for (String line : r.out.split("\n")) if (line.matches("\\d+\\|/.*")) list.add(line);
+        for (String line : r.out.split("\n")) if (line.matches("\\d+\\|\\d+\\|/.*")) list.add(line);
         return list;
+    }
+
+    /** Succeeds if any USB LUN still holds a file with this name, even one already deleted. */
+    private static boolean held(String path) {
+        String name = path.substring(path.lastIndexOf('/') + 1);
+        return Root.run("N=" + Root.quote(name) + "\n"
+                + "for f in /config/usb_gadget/*/functions/mass_storage.*/lun.*/file; do\n"
+                + "  case \"$(cat $f 2>/dev/null)\" in */\"$N\"|*/\"$N (deleted)\") exit 0;; esac\n"
+                + "done\nexit 1\n").ok();
+    }
+
+    /** Deletes one of the app's own drives, ejecting it from USB first. */
+    static Root.Result delete(String path) {
+        if (!path.startsWith(DIR + "/") || path.indexOf('/', DIR.length() + 1) >= 0) return new Root.Result(1, "Not a drive made by this app");
+        if (held(path)) {
+            Root.Result e = eject();
+            if (!e.ok() || held(path)) return new Root.Result(1, "The drive is still in use by USB. Unplug the cable, restart the phone and delete again.\n" + e.out);
+        }
+        return Root.run("rm -f " + Root.quote(path) + "\n[ ! -e " + Root.quote(path) + " ] || { echo 'The file could not be removed'; exit 1; }\n");
     }
 
     /** True if the file starts with a boot sector, so it can be shown as a disk. */

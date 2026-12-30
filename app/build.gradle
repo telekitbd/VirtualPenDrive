@@ -2,8 +2,9 @@ plugins { id 'com.android.application' }
 android {
     namespace 'com.virtualpen.drive'
     compileSdk 36
-    defaultConfig { applicationId 'com.virtualpen.drive'; minSdk 30; targetSdk 36; versionCode 1; versionName '1.0' }
+    defaultConfig { applicationId 'com.virtualpen.drive'; minSdk 30; targetSdk 36; versionCode 8; versionName '2.2' }
     signingConfigs { app { storeFile rootProject.file('app.keystore'); storePassword 'android'; keyAlias 'key'; keyPassword 'android' } }
     buildTypes { debug { signingConfig signingConfigs.app }; release { signingConfig signingConfigs.app } }
+    packaging { jniLibs { useLegacyPackaging true } }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
